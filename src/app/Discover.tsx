@@ -66,6 +66,11 @@ function save(key: string, value: unknown) {
   }
 }
 
+/** How many rating questions share a screen, so a page fits without scrolling. */
+function questionsPerScreen(viewportHeight: number): number {
+  return viewportHeight >= 820 ? 3 : viewportHeight >= 600 ? 2 : 1;
+}
+
 function isComplete(q: Question, v: AnswerValue | undefined): boolean {
   if (v === undefined) return false;
   if (q.kind === "multi") return Array.isArray(v) && v.length >= (q.min ?? 1);
@@ -84,6 +89,7 @@ export default function Discover({ bank, careers = [], account = null }: { bank:
   const [error, setError] = useState("");
   const [loaded, setLoaded] = useState(false);
   const [activity, setActivity] = useState<Record<string, number>>({});
+  const [perPage, setPerPage] = useState(3);
 
   useEffect(() => {
     setAnswers(load(ANSWERS_KEY, {}));
@@ -92,7 +98,20 @@ export default function Discover({ bank, careers = [], account = null }: { bank:
     setLoaded(true);
   }, []);
 
-  const page = useMemo(() => (loaded ? nextPage(bank, answers) : []), [bank, answers, loaded]);
+  // Fit the questionnaire in one window: fewer questions per screen on short screens, and the
+  // header's real height (it wraps on narrow screens) so the page can size itself to what's left.
+  useEffect(() => {
+    const fit = () => {
+      setPerPage(questionsPerScreen(window.innerHeight));
+      const header = document.querySelector<HTMLElement>(".site-header");
+      if (header) document.documentElement.style.setProperty("--header-h", `${header.offsetHeight}px`);
+    };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  }, []);
+
+  const page = useMemo(() => (loaded ? nextPage(bank, answers, perPage) : []), [bank, answers, loaded, perPage]);
   const { answered, estimatedTotal } = progress(bank, answers);
   const pct = Math.round((answered / Math.max(estimatedTotal, 1)) * 100);
   const section = page.length ? bank.sections.find((s) => s.id === page[0].section)! : null;
@@ -117,6 +136,7 @@ export default function Discover({ bank, careers = [], account = null }: { bank:
     save(ANSWERS_KEY, nextAnswers);
     save(HISTORY_KEY, nextHistory);
     window.scrollTo({ top: 0, behavior: "smooth" });
+    document.querySelector(".qc-body")?.scrollTo({ top: 0 });
   };
 
   const back = () => {
@@ -160,7 +180,7 @@ export default function Discover({ bank, careers = [], account = null }: { bank:
   const setValue = (id: string, v: AnswerValue) => setDraft((d) => ({ ...d, [id]: v }));
 
   return (
-    <main className="page-grid">
+    <main className={page.length ? "page-grid quiz" : "page-grid"}>
       <div className="main-col">
         <section className="hero">
           <div>
@@ -221,9 +241,11 @@ export default function Discover({ bank, careers = [], account = null }: { bank:
                 </span>
               </header>
 
-              {page.map((q, i) => (
-                <QuestionBlock key={q.id} q={q} n={q.number ?? i + 1} bank={bank} careers={careers} value={draft[q.id] ?? answers[q.id]} onChange={(v) => setValue(q.id, v)} />
-              ))}
+              <div className="qc-body">
+                {page.map((q, i) => (
+                  <QuestionBlock key={q.id} q={q} n={q.number ?? i + 1} bank={bank} careers={careers} value={draft[q.id] ?? answers[q.id]} onChange={(v) => setValue(q.id, v)} />
+                ))}
+              </div>
 
               <footer className="qc-actions">
                 <button className="button ghost" onClick={back} disabled={!history.length}>
